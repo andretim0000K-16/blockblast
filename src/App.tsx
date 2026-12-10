@@ -250,9 +250,12 @@ export default function App() {
     setBest(saved ? +saved : 0);
   }, [gameMode]);
 
-  // Update best score
+  const modeDef = MODES.find((m) => m.id === mode)!;
+  const bestKey = `bb_best_${mode}`;
+
+  // Update best score & count NEW RECORDS
   useEffect(() => {
-    if (score > best) {
+    if (score > 0 && score > best) {
       setBest(score);
       localStorage.setItem(`bb_best_${gameMode}`, String(score));
     }
@@ -260,11 +263,42 @@ export default function App() {
 
   // Check game over
   useEffect(() => {
+    recordShownRef.current = false;
+  }, [mode]);
+
+  // Timers: countdown (time attack) and stopwatch (other modes)
+  useEffect(() => {
+    if (paused || gameOver) return;
+    const interval = setInterval(() => {
+      setElapsed((e) => e + 1);
+      if (modeDef.timeLimit) {
+        setTimeLeft((t) => {
+          if (t === null) return t;
+          if (t <= 1) {
+            clearInterval(interval);
+            setGameOver(true);
+            return 0;
+          }
+          return t - 1;
+        });
+      }
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [paused, gameOver, modeDef.timeLimit, mode]);
+
+  // Check game over when pieces/board change (not in Zen — pieces reroll instead)
+  useEffect(() => {
+    if (gameOver || paused) return;
     const remaining = pieces.filter((p) => !p.used);
     if (remaining.length === 0) return;
     const anyCanPlace = remaining.some((p) => canPlaceAnywhere(board, p, boardSize));
     if (!anyCanPlace) {
-      setGameOver(true);
+      if (mode === 'zen') {
+        // In Zen mode pieces never end the game — just reroll them
+        setPieces(spawnPieces());
+      } else {
+        setGameOver(true);
+      }
     }
   }, [pieces, board, boardSize]);
 
@@ -277,6 +311,7 @@ export default function App() {
     setLinesCount(0);
     setPieces(spawnPieces(newTheme.colors));
     setGameOver(false);
+    setPaused(false);
     setClearingCells(new Set());
     setCombo(0);
     setScorePopup(null);
@@ -298,6 +333,38 @@ export default function App() {
     setScorePopup(null);
     setShowMenu(false);
   }, [theme.colors]);
+
+  const restartGame = useCallback(() => {
+    startGame(mode);
+  }, [mode, startGame]);
+
+  const togglePause = useCallback(() => {
+    if (gameOver) return;
+    setPaused((p) => {
+      const next = !p;
+      if (next) {
+        // cancel any active drag when pausing
+        setDragPieceIdx(null);
+        setDragPos(null);
+        setPreviewCells({ cells: new Set(), valid: false, row: -1, col: -1 });
+      }
+      return next;
+    });
+  }, [gameOver]);
+
+  // Space / P hotkeys for pause
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.key.toLowerCase() === 'p' || e.key.toLowerCase() === 'з') {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'IFRAME') return;
+        e.preventDefault();
+        togglePause();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [togglePause]);
 
   const handlePlace = useCallback(
     (pieceIdx: number, r: number, c: number) => {
@@ -454,13 +521,14 @@ export default function App() {
   const handlePointerDown = useCallback(
     (e: React.PointerEvent, idx: number) => {
       e.preventDefault();
+      if (paused || gameOver) return;
       const piece = pieces[idx];
       if (piece.used) return;
 
       setDragPieceIdx(idx);
       setDragPos({ x: e.clientX, y: e.clientY });
     },
-    [pieces]
+    [pieces, paused, gameOver]
   );
 
   const handleSaveScore = () => {
@@ -472,6 +540,23 @@ export default function App() {
 
   const dragPiece = dragPieceIdx !== null ? pieces[dragPieceIdx] : null;
   const currentMode = GAME_MODES.find((m) => m.id === gameMode);
+
+  // Measure the board so the dragged piece renders at EXACTLY board-cell size (no shrinking)
+  const [boardPx, setBoardPx] = useState(0);
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el) return;
+    const update = () => setBoardPx(el.getBoundingClientRect().width);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const boardPadding = 8;
+  const boardGap = 3;
+  const cellPx = boardPx > 0 ? (boardPx - boardPadding * 2 - boardGap * (SIZE - 1)) / SIZE : 36;
+  const dragOffsetY = cellPx * 2; // piece floats above the cursor, matching the preview offset
 
   return (
     <div
@@ -552,6 +637,36 @@ export default function App() {
         </p>
       </section>
 
+      {/* Game Modes */}
+      <section className="max-w-lg mx-auto px-4 pb-4">
+        <h2 className="text-center text-sm uppercase tracking-widest text-[#b8b8d4] mb-3">Выбери режим</h2>
+        <div className="grid grid-cols-2 gap-2">
+          {MODES.map((m) => {
+            const active = m.id === mode;
+            const modeBest = +(localStorage.getItem(`bb_best_${m.id}`) || 0);
+            return (
+              <button
+                key={m.id}
+                onClick={() => startGame(m.id)}
+                className={`text-left p-3 rounded-2xl border transition-all cursor-pointer ${
+                  active
+                    ? 'bg-white/[0.12] border-[#48dbfb]/60 shadow-[0_0_15px_rgba(72,219,251,0.25)] scale-[1.02]'
+                    : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08] hover:scale-[1.02]'
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="text-xl">{m.icon}</span>
+                  <span className={`font-bold text-sm ${active ? 'text-[#48dbfb]' : 'text-white'}`}>{m.label}</span>
+                  {active && <span className="ml-auto text-[10px] bg-[#48dbfb]/20 text-[#48dbfb] px-2 py-0.5 rounded-full">активен</span>}
+                </div>
+                <p className="text-[11px] text-gray-400 leading-snug mb-1">{m.desc}</p>
+                <p className="text-[10px] text-[#feca57]">🏆 Рекорд режима: {modeBest}</p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Game Container */}
       <section className="max-w-lg mx-auto px-4 pb-6">
         <div className="bg-black/30 rounded-3xl border border-white/10 p-4 sm:p-5 shadow-[0_20px_60px_rgba(0,0,0,0.5)]">
@@ -589,6 +704,29 @@ export default function App() {
             </div>
           )}
 
+          {/* Control buttons: pause / restart */}
+          <div className="flex justify-center gap-2 mb-3">
+            <button
+              onClick={togglePause}
+              disabled={gameOver}
+              className={`px-4 py-2 rounded-xl font-semibold text-sm transition-all cursor-pointer ${
+                gameOver
+                  ? 'opacity-40 cursor-not-allowed bg-white/5'
+                  : paused
+                    ? 'bg-gradient-to-r from-[#1dd1a1] to-[#48dbfb] text-black hover:scale-105 active:scale-95'
+                    : 'bg-white/10 hover:bg-white/20 border border-white/10'
+              }`}
+            >
+              {paused ? '▶ Продолжить' : '⏸ Пауза'}
+            </button>
+            <button
+              onClick={restartGame}
+              className="px-4 py-2 rounded-xl font-semibold text-sm bg-white/10 hover:bg-white/20 border border-white/10 transition-all cursor-pointer active:scale-95"
+            >
+              🔄 Заново
+            </button>
+          </div>
+
           {/* Game Board */}
           <div
             ref={boardRef}
@@ -625,6 +763,25 @@ export default function App() {
                   />
                 );
               })
+            )}
+
+            {/* Pause overlay on the board */}
+            {paused && !gameOver && (
+              <div
+                className="absolute inset-0 z-30 rounded-2xl bg-black/70 backdrop-blur-sm flex flex-col items-center justify-center gap-3"
+                style={{ animation: 'fadeIn 0.3s ease-out' }}
+              >
+                <div className="text-5xl">⏸</div>
+                <div className="text-2xl font-bold text-[#48dbfb]">Пауза</div>
+                <div className="text-sm text-gray-300">Игра остановлена — таймер тоже</div>
+                <button
+                  onClick={togglePause}
+                  className="mt-2 px-8 py-3 bg-gradient-to-r from-[#1dd1a1] to-[#48dbfb] rounded-full text-black font-bold text-lg hover:scale-105 active:scale-95 transition-transform cursor-pointer shadow-lg"
+                >
+                  ▶ Продолжить
+                </button>
+                <div className="text-xs text-gray-500">или клавиша Пробел / P</div>
+              </div>
             )}
           </div>
 
@@ -669,8 +826,8 @@ export default function App() {
             })}
           </div>
 
-          {/* Dragging piece overlay */}
-          {dragPiece && dragPos && (
+          {/* Dragging piece overlay — rendered at EXACT board cell size so it never shrinks */}
+          {dragPiece && dragPos && !paused && (
             <div
               className="fixed pointer-events-none z-50"
               style={{
@@ -692,9 +849,9 @@ export default function App() {
                       height: cellSize,
                       background: v ? dragPiece.color : 'transparent',
                       boxShadow: v
-                        ? `inset 0 0 8px rgba(255,255,255,0.4), 0 0 15px ${dragPiece.color}`
+                        ? `inset 0 0 10px rgba(255,255,255,0.4), 0 0 15px ${dragPiece.color}`
                         : 'none',
-                      opacity: v ? 0.9 : 0,
+                      opacity: v ? 0.95 : 0,
                     }}
                   />
                 ))
