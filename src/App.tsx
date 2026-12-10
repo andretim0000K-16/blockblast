@@ -221,9 +221,28 @@ export default function App() {
   const [showMenu, setShowMenu] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [playerName, setPlayerName] = useState('');
+  const [cellSize, setCellSize] = useState(40);
 
   const boardRef = useRef<HTMLDivElement>(null);
   const popupKey = useRef(0);
+
+  // Calculate cell size based on board
+  useEffect(() => {
+    const calculateCellSize = () => {
+      if (boardRef.current) {
+        const rect = boardRef.current.getBoundingClientRect();
+        const padding = 16; // p-2 = 8px * 2
+        const gap = 3 * (boardSize - 1); // gap between cells
+        const availableWidth = rect.width - padding - gap;
+        const newCellSize = Math.floor(availableWidth / boardSize);
+        setCellSize(newCellSize);
+      }
+    };
+
+    calculateCellSize();
+    window.addEventListener('resize', calculateCellSize);
+    return () => window.removeEventListener('resize', calculateCellSize);
+  }, [boardSize]);
 
   // Load best score for current mode
   useEffect(() => {
@@ -610,22 +629,24 @@ export default function App() {
           </div>
 
           {/* Pieces Panel */}
-          <div className="flex justify-around items-center min-h-[110px] bg-white/[0.05] rounded-2xl p-3 sm:p-4">
+          <div className="flex justify-around items-center bg-white/[0.05] rounded-2xl p-3 sm:p-4">
             {pieces.map((piece, idx) => {
               if (piece.used) {
-                return <div key={idx} className="w-16 h-16 sm:w-20 sm:h-20" />;
+                const placeholderSize = cellSize * Math.max(piece.shape.length, piece.shape[0].length);
+                return <div key={idx} style={{ width: placeholderSize, height: placeholderSize }} />;
               }
               const isDragging = dragPieceIdx === idx;
               return (
                 <div
                   key={idx}
-                  className={`cursor-grab active:cursor-grabbing transition-opacity duration-200 p-1.5 sm:p-2 rounded-xl
+                  className={`cursor-grab active:cursor-grabbing transition-opacity duration-200 rounded-xl
                     ${isDragging ? 'opacity-20' : 'opacity-100'}
                   `}
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: `repeat(${piece.shape[0].length}, 1fr)`,
-                    gap: '2px',
+                    gridTemplateColumns: `repeat(${piece.shape[0].length}, ${cellSize}px)`,
+                    gap: '3px',
+                    padding: '4px',
                   }}
                   onPointerDown={(e) => handlePointerDown(e, idx)}
                 >
@@ -633,8 +654,10 @@ export default function App() {
                     row.map((v, dc) => (
                       <div
                         key={`${dr}-${dc}`}
-                        className={`w-5 h-5 sm:w-6 sm:h-6 rounded-[3px] ${v ? '' : 'bg-transparent'}`}
+                        className="rounded-[4px]"
                         style={{
+                          width: cellSize,
+                          height: cellSize,
                           background: v ? piece.color : 'transparent',
                           boxShadow: v ? 'inset 0 0 5px rgba(255,255,255,0.3)' : 'none',
                         }}
@@ -651,19 +674,22 @@ export default function App() {
             <div
               className="fixed pointer-events-none z-50"
               style={{
-                left: dragPos.x - (dragPiece.shape[0].length * 26) / 2,
-                top: dragPos.y - 90,
+                left: dragPos.x - (dragPiece.shape[0].length * cellSize) / 2 - 4,
+                top: dragPos.y - cellSize * 2.5,
                 display: 'grid',
-                gridTemplateColumns: `repeat(${dragPiece.shape[0].length}, 1fr)`,
+                gridTemplateColumns: `repeat(${dragPiece.shape[0].length}, ${cellSize}px)`,
                 gap: '3px',
+                padding: '4px',
               }}
             >
               {dragPiece.shape.map((row, dr) =>
                 row.map((v, dc) => (
                   <div
                     key={`${dr}-${dc}`}
-                    className="w-6 h-6 sm:w-7 sm:h-7 rounded-[4px]"
+                    className="rounded-[4px]"
                     style={{
+                      width: cellSize,
+                      height: cellSize,
                       background: v ? dragPiece.color : 'transparent',
                       boxShadow: v
                         ? `inset 0 0 8px rgba(255,255,255,0.4), 0 0 15px ${dragPiece.color}`
